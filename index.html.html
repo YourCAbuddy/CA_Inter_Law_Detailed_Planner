@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>CA Inter Law — Revision Planner | Your CA Buddy</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #F5F5F7; min-height: 100vh; }
+select, input, button { font-family: inherit; }
+button:active { transform: scale(0.98); }
+@media print {
+  body { background: #fff; }
+  button { display: none !important; }
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useMemo, useEffect } = React;
+
+const CHAPTERS_ICAI = [
+  { id:"prelim",  name:"Preliminary",                num:1,  priority:"A",   notComf:2  },
+  { id:"incorp",  name:"Incorporation of Company",   num:2,  priority:"AA",  notComf:10 },
+  { id:"prosp",   name:"Prospectus & Allotment",     num:3,  priority:"AAA", notComf:8  },
+  { id:"sc_deb",  name:"Share Capital & Debentures", num:4,  priority:"AAA", notComf:12 },
+  { id:"dep",     name:"Deposits",                   num:5,  priority:"AA",  notComf:5  },
+  { id:"charges", name:"Registration of Charges",    num:6,  priority:"AA",  notComf:2  },
+  { id:"mgmt",    name:"Management & Administration",num:7,  priority:"AAA", notComf:12 },
+  { id:"div",     name:"Dividend",                   num:8,  priority:"AA",  notComf:3  },
+  { id:"acc",     name:"Accounts of Companies",      num:9,  priority:"AAA", notComf:6  },
+  { id:"audit",   name:"Audit & Auditors",           num:10, priority:"AAA", notComf:6  },
+  { id:"foreign", name:"Foreign Company",            num:11, priority:"AA",  notComf:3  },
+  { id:"fema",    name:"FEMA",                       num:12, priority:"AAA", notComf:6  },
+  { id:"gca",     name:"General Clauses Act",        num:13, priority:"A",   notComf:4  },
+  { id:"ios",     name:"Interpretation of Statutes", num:14, priority:"A",   notComf:4  },
+  { id:"llp",     name:"LLP",                        num:15, priority:"AAA", notComf:6  },
+];
+
+const PRI_ORDER = { AAA:0, AA:1, A:2 };
+const CHAPTERS_PRIORITY = [...CHAPTERS_ICAI].sort((a,b)=>PRI_ORDER[a.priority]-PRI_ORDER[b.priority]);
+
+const PRI = {
+  AAA:{ bg:"#EDE9FF", text:"#4C3BAF", border:"#C4BBFF" },
+  AA: { bg:"#DBEAFE", text:"#1E40AF", border:"#93C5FD" },
+  A:  { bg:"#DCFCE7", text:"#166534", border:"#86EFAC" },
+};
+const BRAND = "#5B4FCF";
+const TIME_OPTS = ["5:00 AM","6:00 AM","7:00 AM","8:00 AM","9:00 AM","10:00 AM","11:00 AM","12:00 PM","1:00 PM","2:00 PM","3:00 PM","4:00 PM"];
+const AUG_DATES  = ["18 Aug 2026","19 Aug 2026","20 Aug 2026","21 Aug 2026"];
+const AUG_LIMITS = [12, 12, 12, 3];
+
+function toMins(str) {
+  const [time,p]=str.split(" "); let [h,m]=time.split(":").map(Number);
+  if(p==="PM"&&h!==12)h+=12; if(p==="AM"&&h===12)h=0; return h*60+m;
+}
+function fmtTime(mins) {
+  const t=((mins%1440)+1440)%1440,h=Math.floor(t/60),m=t%60,p=h>=12?"PM":"AM",dh=h%12===0?12:h%12;
+  return `${dh}:${m.toString().padStart(2,"0")} ${p}`;
+}
+function addDays(dateStr,n) {
+  const d=new Date(dateStr); d.setDate(d.getDate()+n);
+  return d.toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"});
+}
+function getHrs(ch,comfort,group,rev) {
+  let base=ch.notComf;
+  if(group==="B") base=Math.ceil(base*1.1);
+  if(rev==="rev2"&&group==="A") base=Math.ceil(base*0.5);
+  if(rev==="rev2"&&group==="B") base=Math.ceil(base*0.7);
+  if(rev==="rev3") base=Math.ceil(base*0.5);
+  if(comfort[ch.id]==="comf") base=Math.ceil(base*0.8);
+  return Math.max(1,base);
+}
+
+function buildSchedule(chapters, comfort, group, startTime, rev, startDate) {
+  const AUG_DAY4_STOP = 720;
+  const isFixedAug = (rev==="rev2"&&group==="A") || rev==="rev3";
+  const dailyLimit = rev==="rev1" ? 6 : 12;
+  const MAX_DAY = dailyLimit+1;
+
+  const getDayLimit = (di) => {
+    if(isFixedAug) {
+      if(di===3) { const avail=Math.max(0,AUG_DAY4_STOP-toMins(startTime)); return Math.floor(avail/60); }
+      return AUG_LIMITS[di]!==undefined ? AUG_LIMITS[di] : 12;
+    }
+    return dailyLimit;
+  };
+
+  const items=[];
+  for(const ch of chapters){
+    const hrs=getHrs(ch,comfort,group,rev);
+    if(hrs<=MAX_DAY){ items.push({name:ch.name,priority:ch.priority,hrs,part:null}); }
+    else { let rem=hrs,p=1; while(rem>0){ const chunk=rem>MAX_DAY?dailyLimit:rem; items.push({name:ch.name,priority:ch.priority,hrs:chunk,part:p}); rem-=chunk; p++; } }
+  }
+
+  const used=new Array(items.length).fill(false);
+  const days=[]; let dayIdx=0;
+  for(let i=0;i<items.length;i++){
+    if(used[i]) continue;
+    const lim=getDayLimit(dayIdx), maxD=lim+1;
+    used[i]=true;
+    const day=[items[i]]; let dayHrs=items[i].hrs;
+    for(let j=i+1;j<items.length;j++){
+      const rem=maxD-dayHrs; if(rem<1) break;
+      if(used[j]) continue;
+      if(items[j].hrs<=rem){ day.push(items[j]); used[j]=true; dayHrs+=items[j].hrs; }
+    }
+    days.push({items:day,limit:lim}); dayIdx++;
+  }
+
+  const partNums={}, rows=[];
+  days.forEach((d,di)=>{
+    const dateLabel=isFixedAug?(AUG_DATES[di]||`Day ${di+1}`):startDate?addDays(startDate,di):`Day ${di+1}`;
+    let cursor=toMins(startTime);
+    const isDay4=isFixedAug&&di===3;
+    d.items.forEach(s=>{
+      let slot={...s};
+      if(slot.part!==null){ if(!partNums[slot.name])partNums[slot.name]=0; partNums[slot.name]++; slot={...slot,part:partNums[slot.name]}; }
+      if(isDay4&&cursor>=AUG_DAY4_STOP) return;
+      const to=cursor+slot.hrs*60;
+      const cappedTo=isDay4?Math.min(to,AUG_DAY4_STOP):to;
+      const cappedHrs=Math.round((cappedTo-cursor)/60);
+      if(cappedHrs<=0) return;
+      rows.push({day:di+1,dateLabel,from:cursor,to:cappedTo,slot:{...slot,hrs:cappedHrs}}); cursor=cappedTo;
+    });
+  });
+  return {rows,totalDays:days.length,totalHrs:rows.reduce((s,r)=>s+r.slot.hrs,0)};
+}
+
+const EXAM_ROWS=[
+  {day:"1 Sep",time:"5:00 PM – 7:00 PM",task:"Accounts exam ends — rest and recharge",type:"break"},
+  {day:"1 Sep",time:"7:00 PM – 9:00 PM",task:"FEMA + LLP — full concept skim",type:"study",p:"AAA"},
+  {day:"1 Sep",time:"9:30 PM – 10:15 PM",task:"FEMA + LLP — A-category QB skim",type:"study",p:"AAA"},
+  {day:"1 Sep",time:"10:15 PM – 11:00 PM",task:"Dividend — concept + QB skim",type:"study",p:"AA"},
+  {day:"1 Sep",time:"11:00 PM",task:"Sleep — minimum 5 hours. Non-negotiable.",type:"sleep"},
+  {day:"2 Sep",time:"5:30 AM – 7:30 AM",task:"Share Capital & Debentures — concept",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"7:50 AM – 8:50 AM",task:"Share Capital & Debentures — QB skim",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"8:50 AM – 9:50 AM",task:"Management & Administration (Sec 88–110)",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"9:50 AM – 10:35 AM",task:"Management & Administration (Sec 111–122)",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"10:50 AM – 12:20 PM",task:"Accounts of Companies — concept + QB skim",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"12:20 PM – 1:50 PM",task:"Audit & Auditors — concept + QB skim",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"2:20 PM – 3:50 PM",task:"Prospectus & Allotment — concept + QB skim",type:"study",p:"AAA"},
+  {day:"2 Sep",time:"3:50 PM – 4:35 PM",task:"Registration of Charges",type:"study",p:"AA"},
+  {day:"2 Sep",time:"4:50 PM – 6:20 PM",task:"Incorporation of Company",type:"study",p:"AA"},
+  {day:"2 Sep",time:"6:20 PM – 7:20 PM",task:"Deposits + Foreign Company",type:"study",p:"AA"},
+  {day:"2 Sep",time:"7:50 PM – 9:20 PM",task:"IOS + GCA — concept skim",type:"study",p:"A"},
+  {day:"2 Sep",time:"9:20 PM – 9:50 PM",task:"Preliminary",type:"study",p:"A"},
+  {day:"2 Sep",time:"9:50 PM – 10:20 PM",task:"Super 50 sections — rapid skim",type:"study"},
+  {day:"2 Sep",time:"10:20 PM",task:"Sleep — exam is tomorrow. Rest well.",type:"sleep"},
+  {day:"3 Sep",time:"6:00 AM – 6:30 AM",task:"IOS — fair notes quick read",type:"study",p:"A"},
+  {day:"3 Sep",time:"6:30 AM – 7:15 AM",task:"Share Capital & Debentures — rapid skim",type:"study",p:"AAA"},
+  {day:"3 Sep",time:"7:35 AM – 8:20 AM",task:"Management & Administration — rapid skim",type:"study",p:"AAA"},
+  {day:"3 Sep",time:"8:20 AM – 8:40 AM",task:"FEMA — rapid skim",type:"study",p:"AAA"},
+  {day:"3 Sep",time:"8:40 AM – 9:00 AM",task:"Foreign Company — rapid skim",type:"study",p:"AA"},
+  {day:"3 Sep",time:"9:00 AM – 11:00 AM",task:"Super 100 questions — selected MTPs/RTPs (max 50 Qs)",type:"study"},
+  {day:"3 Sep",time:"11:00 AM",task:"Stop. Freshen up and head to exam centre. You've got this!",type:"sleep"},
+];
+
+const REV_META = {
+  A:[
+    {id:"rev1",icon:"ti-list-numbers",label:"Revision 1",color:BRAND,    bg:"#EDE9FF",sub:"June–July · 6 hrs/day",desc:"First self-study after finishing all law classes. Full concept book + full QB from scratch."},
+    {id:"rev2",icon:"ti-refresh",      label:"Revision 2",color:"#0369A1",bg:"#E0F2FE",sub:"18–21 Aug · fixed · stops 12PM on 21st",desc:"Second revision before mock test. Self-marked A-category QB only."},
+    {id:"exam",icon:"ti-calendar-event",label:"Exam Day", color:"#B45309",bg:"#FFFBEB",sub:"1 Sep 7PM → 3 Sep 11AM",desc:"Fixed 22-hour plan. Max 50 questions from QB."},
+  ],
+  B:[
+    {id:"rev1",icon:"ti-list-numbers",label:"Revision 1",color:BRAND,    bg:"#EDE9FF",sub:"June–July · 6 hrs/day",desc:"First self-study after finishing all law classes. Full concept book + full QB from scratch."},
+    {id:"rev2",icon:"ti-refresh",      label:"Revision 2",color:"#0369A1",bg:"#E0F2FE",sub:"Student picks dates · 12 hrs/day",desc:"Second revision. Full concept book + self-marked A-category QB questions."},
+    {id:"rev3",icon:"ti-repeat",       label:"Revision 3",color:"#0F766E",bg:"#F0FDFA",sub:"18–21 Aug · fixed · stops 12PM on 21st",desc:"Final revision before mock test. Same schedule as Both Group Rev 2."},
+    {id:"exam",icon:"ti-calendar-event",label:"Exam Day", color:"#B45309",bg:"#FFFBEB",sub:"1 Sep 7PM → 3 Sep 11AM",desc:"Fixed 22-hour plan. Max 50 questions from QB."},
+  ],
+};
+
+function App() {
+  const [screen,    setScreen]    = useState("group_select");
+  const [revType,   setRevType]   = useState(null);
+  const [group,     setGroup]     = useState(null);
+  const [comfort,   setComfort]   = useState(()=>Object.fromEntries(CHAPTERS_ICAI.map(c=>[c.id,""])));
+  const [startDate, setStartDate] = useState("");
+  const [startTime, setStartTime] = useState("9:00 AM");
+  const [isMobile,  setIsMobile]  = useState(()=>window.innerWidth<=600);
+
+  useEffect(()=>{
+    const handler=()=>setIsMobile(window.innerWidth<=600);
+    window.addEventListener("resize",handler);
+    return ()=>window.removeEventListener("resize",handler);
+  },[]);
+
+  const totalRev1Hrs = useMemo(()=>CHAPTERS_ICAI.reduce((s,ch)=>s+getHrs(ch,comfort,group||"A","rev1"),0),[comfort,group]);
+  const isFixedRev = (revType==="rev2"&&group==="A")||revType==="rev3";
+
+  const schedule = useMemo(()=>{
+    if(!group) return {rows:[],totalDays:0,totalHrs:0};
+    if(isFixedRev) return buildSchedule(CHAPTERS_PRIORITY,comfort,group,startTime,revType,"");
+    if(!startDate) return {rows:[],totalDays:0,totalHrs:0};
+    return buildSchedule(CHAPTERS_PRIORITY,comfort,group,startTime,revType,startDate);
+  },[startDate,group,comfort,startTime,revType,isFixedRev]);
+
+  const Badge=({p})=>p?(
+    <span style={{fontSize:11,padding:"2px 8px",borderRadius:4,background:PRI[p].bg,color:PRI[p].text,border:`0.5px solid ${PRI[p].border}`,fontWeight:500,marginLeft:6,whiteSpace:"nowrap"}}>{p}</span>
+  ):null;
+
+  const Header=()=>(
+    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20,paddingBottom:14,borderBottom:"2px solid #EDE9FF"}}>
+      <div style={{width:38,height:38,borderRadius:"50%",background:BRAND,display:"flex",alignItems:"center",justifyContent:"center"}}>
+        <i className="ti ti-book-2" style={{fontSize:18,color:"#fff"}}></i>
+      </div>
+      <div>
+        <p style={{margin:0,fontSize:15,fontWeight:500,color:BRAND}}>Your CA Buddy</p>
+        <p style={{margin:0,fontSize:11,color:"#999"}}>CA Shubham Singhal · CA Inter Law · Sep 2026</p>
+      </div>
+    </div>
+  );
+
+  const BackBtn=({to})=>(
+    <button onClick={()=>setScreen(to)} style={{fontSize:12,background:"none",border:"none",color:"#666",cursor:"pointer",marginBottom:16,padding:0,display:"flex",alignItems:"center",gap:4}}>
+      <i className="ti ti-arrow-left" style={{fontSize:13}}></i>Back
+    </button>
+  );
+
+  const PrimaryBtn=({onClick,disabled,children})=>(
+    <button onClick={onClick} disabled={disabled}
+      style={{width:"100%",padding:"12px",borderRadius:8,border:"none",background:disabled?"#ccc":BRAND,color:"#fff",cursor:disabled?"not-allowed":"pointer",fontSize:14,fontWeight:500}}>
+      {children}
+    </button>
+  );
+
+  const wrap={maxWidth:780,margin:"0 auto",padding:"20px 16px"};
+  const card={background:"#fff",border:"0.5px solid #e5e7eb",borderRadius:12,padding:"1.25rem",marginBottom:16};
+
+  // ── STEP 1: GROUP SELECT ──
+  if(screen==="group_select") return (
+    <div style={wrap}>
+      <Header/>
+      <h2 style={{fontSize:20,fontWeight:500,margin:"0 0 6px"}}>CA Inter Law — Revision Planner</h2>
+      <p style={{fontSize:13,color:"#666",marginBottom:28}}>Hour-wise, chapter-wise, personalised for <strong>September 2026</strong> exam.</p>
+      <p style={{fontSize:11,fontWeight:500,color:"#999",marginBottom:14,letterSpacing:"0.05em"}}>STEP 1 OF 4 — WHICH GROUPS ARE YOU APPEARING FOR?</p>
+      <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:16,marginBottom:24}}>
+        {[
+          {id:"A",label:"Both Groups",  sub:"Group 1 + Group 2",icon:"ti-stack-2",note:"2 revisions + Exam day",detail:"Rev 1 → Rev 2 → Exam day",      color:BRAND,    bg:"#EDE9FF"},
+          {id:"B",label:"Group 1 Only", sub:"Single group",     icon:"ti-stack",  note:"3 revisions + Exam day",detail:"Rev 1 → Rev 2 → Rev 3 → Exam day",color:"#0369A1",bg:"#E0F2FE"},
+        ].map(g=>(
+          <div key={g.id} onClick={()=>setGroup(g.id)}
+            style={{padding:"20px",borderRadius:14,cursor:"pointer",border:group===g.id?`2px solid ${g.color}`:"2px solid #e5e7eb",background:group===g.id?g.bg:"#fff",boxShadow:group===g.id?`0 0 0 4px ${g.bg}`:"none"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <div style={{width:44,height:44,borderRadius:10,background:group===g.id?g.color:"#f3f4f6",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                <i className={`ti ${g.icon}`} style={{fontSize:22,color:group===g.id?"#fff":"#999"}}></i>
+              </div>
+              <div style={{width:24,height:24,borderRadius:"50%",border:`2px solid ${group===g.id?g.color:"#d1d5db"}`,background:group===g.id?g.color:"transparent",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                {group===g.id&&<i className="ti ti-check" style={{fontSize:13,color:"#fff"}}></i>}
+              </div>
+            </div>
+            <p style={{margin:"0 0 3px",fontWeight:600,fontSize:16,color:group===g.id?g.color:"#111"}}>{g.label}</p>
+            <p style={{margin:"0 0 14px",fontSize:12,color:"#666"}}>{g.sub}</p>
+            <div style={{padding:"10px 12px",background:group===g.id?`${g.color}18`:"#f9fafb",borderRadius:8,borderLeft:`3px solid ${group===g.id?g.color:"#d1d5db"}`}}>
+              <p style={{margin:"0 0 2px",fontSize:12,fontWeight:500,color:group===g.id?g.color:"#666"}}>{g.note}</p>
+              <p style={{margin:0,fontSize:11,color:"#999"}}>{g.detail}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:12,marginBottom:20}}>
+        <div style={{padding:"12px 14px",background:"#FFFBEB",borderRadius:8,border:"0.5px solid #FDE68A",display:"flex",gap:8}}>
+          <i className="ti ti-alert-triangle" style={{fontSize:15,color:"#854D0E",marginTop:1,flexShrink:0}}></i>
+          <p style={{margin:0,fontSize:12,color:"#854D0E",lineHeight:1.6}}><strong>QB must be 100% complete</strong> in Revision 1. Cannot be redone in Revision 2.</p>
+        </div>
+        <div style={{padding:"12px 14px",background:"#F0FDF4",borderRadius:8,border:"0.5px solid #86EFAC",display:"flex",gap:8}}>
+          <i className="ti ti-clock" style={{fontSize:15,color:"#166534",marginTop:1,flexShrink:0}}></i>
+          <p style={{margin:0,fontSize:12,color:"#166534",lineHeight:1.6}}><strong>Note exact time</strong> invested per chapter — makes Revision 2 smarter.</p>
+        </div>
+      </div>
+      {group&&<PrimaryBtn onClick={()=>setScreen("landing")}>Continue — Select your revision</PrimaryBtn>}
+    </div>
+  );
+
+  // ── STEP 2: REVISION SELECT ──
+  if(screen==="landing"){
+    const revs=REV_META[group||"A"];
+    return (
+      <div style={wrap}>
+        <Header/><BackBtn to="group_select"/>
+        <p style={{fontSize:11,fontWeight:500,color:"#999",marginBottom:14,letterSpacing:"0.05em"}}>STEP 2 OF 4 — SELECT YOUR REVISION</p>
+        <div style={{display:"grid",gridTemplateColumns:`repeat(${isMobile?2:revs.length},1fr)`,gap:12,marginBottom:24}}>
+          {revs.map(r=>(
+            <div key={r.id} onClick={()=>{setRevType(r.id);setScreen(r.id==="exam"?"exam":"comfort");}}
+              style={{padding:"14px 12px",borderRadius:12,cursor:"pointer",border:revType===r.id?`2px solid ${r.color}`:"0.5px solid #e5e7eb",background:revType===r.id?r.bg:"#fff"}}>
+              <div style={{display:"flex",justifyContent:"space-between"}}>
+                <i className={`ti ${r.icon}`} style={{fontSize:20,color:r.color}}></i>
+                {revType===r.id&&<i className="ti ti-circle-check-filled" style={{fontSize:14,color:r.color}}></i>}
+              </div>
+              <p style={{margin:"10px 0 2px",fontWeight:500,fontSize:13,color:r.color}}>{r.label}</p>
+              <p style={{margin:0,fontSize:11,color:"#666"}}>{r.sub}</p>
+            </div>
+          ))}
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:12}}>
+          {revs.filter(r=>r.id!=="exam").map(r=>(
+            <div key={r.id} style={{padding:"14px",background:"#fff",borderRadius:10,border:"0.5px solid #e5e7eb",borderLeft:`3px solid ${r.color}`}}>
+              <p style={{margin:"0 0 5px",fontWeight:500,fontSize:13,color:r.color}}>What is {r.label}?</p>
+              <p style={{margin:0,fontSize:12,color:"#666",lineHeight:1.7}}>{r.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // ── STEP 3: COMFORT ──
+  if(screen==="comfort") return (
+    <div style={{...wrap,maxWidth:720}}>
+      <Header/><BackBtn to="landing"/>
+      <div style={card}>
+        <p style={{margin:"0 0 4px",fontWeight:500,fontSize:15}}>Rate your comfort level for each chapter</p>
+        <p style={{margin:"0 0 16px",fontSize:12,color:"#666"}}>Click <strong>Comfortable</strong> or <strong>Not comfortable</strong> for each chapter below.</p>
+        <div style={{borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
+          {!isMobile&&(
+            <div style={{display:"grid",gridTemplateColumns:"1fr 140px 140px"}}>
+              <div style={{padding:"10px 14px",background:"#EDE9FF",fontSize:12,fontWeight:500,color:BRAND,borderBottom:"1.5px solid #C4BBFF"}}>Chapter</div>
+              <div style={{padding:"10px 14px",background:"#EDE9FF",fontSize:12,fontWeight:500,color:"#166534",borderBottom:"1.5px solid #C4BBFF",textAlign:"center",borderLeft:"1px solid #C4BBFF"}}>
+                <i className="ti ti-mood-smile" style={{fontSize:13,marginRight:4,verticalAlign:-1}}></i>Comfortable
+              </div>
+              <div style={{padding:"10px 14px",background:"#EDE9FF",fontSize:12,fontWeight:500,color:"#991B1B",borderBottom:"1.5px solid #C4BBFF",textAlign:"center",borderLeft:"1px solid #C4BBFF"}}>
+                <i className="ti ti-mood-confuzed" style={{fontSize:13,marginRight:4,verticalAlign:-1}}></i>Not comfortable
+              </div>
+            </div>
+          )}
+          {CHAPTERS_ICAI.map((ch,i)=>{
+            const sel=comfort[ch.id];
+            const rowBg=i%2===0?"#fff":"#fafafa";
+            const isLast=i===CHAPTERS_ICAI.length-1;
+            const bdr=isLast?"none":"0.5px solid #e5e7eb";
+            if(isMobile) return (
+              <div key={ch.id} style={{padding:"12px",background:rowBg,borderBottom:bdr}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+                  <span style={{fontSize:11,color:"#aaa",minWidth:18}}>{ch.num}</span>
+                  <span style={{fontSize:13,fontWeight:500}}>{ch.name}</span>
+                  <Badge p={ch.priority}/>
+                </div>
+                <div style={{display:"flex",gap:8}}>
+                  {["comf","notcomf"].map(val=>(
+                    <div key={val} onClick={()=>setComfort(p=>({...p,[ch.id]:val}))}
+                      style={{flex:1,padding:"10px 8px",borderRadius:8,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:6,
+                        border:`1.5px solid ${sel===val?(val==="comf"?"#16A34A":"#DC2626"):"#e5e7eb"}`,
+                        background:sel===val?(val==="comf"?"#DCFCE7":"#FEE2E2"):"#fff"}}>
+                      <div style={{width:18,height:18,borderRadius:4,border:sel===val?`2px solid ${val==="comf"?"#16A34A":"#DC2626"}`:"2px solid #d1d5db",background:sel===val?(val==="comf"?"#16A34A":"#DC2626"):"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                        {sel===val&&<i className="ti ti-check" style={{fontSize:11,color:"#fff"}}></i>}
+                      </div>
+                      <span style={{fontSize:12,fontWeight:sel===val?500:400,color:sel===val?(val==="comf"?"#166534":"#991B1B"):"#888"}}>
+                        {val==="comf"?"Comfortable":"Not comfortable"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+            return (
+              <div key={ch.id} style={{display:"grid",gridTemplateColumns:"1fr 140px 140px",background:rowBg}}>
+                <div style={{padding:"11px 14px",borderBottom:bdr,display:"flex",alignItems:"center",gap:8}}>
+                  <span style={{fontSize:11,color:"#aaa",minWidth:18}}>{ch.num}</span>
+                  <span style={{fontSize:13,fontWeight:500}}>{ch.name}</span>
+                  <Badge p={ch.priority}/>
+                </div>
+                {["comf","notcomf"].map(val=>(
+                  <div key={val} onClick={()=>setComfort(p=>({...p,[ch.id]:val}))}
+                    style={{padding:"11px 14px",borderBottom:bdr,borderLeft:"1px solid #e5e7eb",background:sel===val?(val==="comf"?"#DCFCE7":"#FEE2E2"):rowBg,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+                    <div style={{width:20,height:20,borderRadius:4,border:sel===val?`2px solid ${val==="comf"?"#16A34A":"#DC2626"}`:"2px solid #d1d5db",background:sel===val?(val==="comf"?"#16A34A":"#DC2626"):"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                      {sel===val&&<i className="ti ti-check" style={{fontSize:12,color:"#fff"}}></i>}
+                    </div>
+                    <span style={{fontSize:12,color:sel===val?(val==="comf"?"#166534":"#991B1B"):"#aaa",fontWeight:sel===val?500:400}}>
+                      {sel===val?"Selected":"Click"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:16,padding:"12px 14px",background:"#EDE9FF",borderRadius:8,flexWrap:"wrap",gap:8}}>
+          <span style={{fontSize:13}}>Estimated <strong>Revision 1</strong>: <strong style={{color:BRAND,fontSize:16}}>{totalRev1Hrs} hrs</strong> <span style={{fontSize:12,color:"#666",marginLeft:8}}>(~{Math.ceil(totalRev1Hrs/6)} days at 6 hrs/day)</span></span>
+          <span style={{fontSize:11,color:BRAND}}>{Object.values(comfort).filter(v=>v!=="").length}/15 filled</span>
+        </div>
+        {(()=>{
+          const allFilled=Object.values(comfort).every(v=>v!=="");
+          const filledCount=Object.values(comfort).filter(v=>v!=="").length;
+          return (
+            <div style={{marginTop:12}}>
+              {!allFilled&&(
+                <div style={{padding:"10px 14px",background:"#FEF2F2",borderRadius:8,border:"0.5px solid #FCA5A5",marginBottom:10,display:"flex",gap:8,alignItems:"flex-start"}}>
+                  <i className="ti ti-alert-circle" style={{fontSize:15,color:"#DC2626",marginTop:1,flexShrink:0}}></i>
+                  <p style={{margin:0,fontSize:12,color:"#991B1B",lineHeight:1.6}}>
+                    <strong>{15-filledCount} chapter{15-filledCount!==1?"s":""} remaining.</strong> Please select Comfortable or Not comfortable for all 15 chapters. Scroll up to check which ones are unfilled.
+                  </p>
+                </div>
+              )}
+              <PrimaryBtn onClick={()=>setScreen(isFixedRev?"planner":"schedule")} disabled={!allFilled}>
+                {isFixedRev?"Generate planner →":"Set my schedule →"}
+              </PrimaryBtn>
+            </div>
+          );
+        })()}
+      </div>
+    </div>
+  );
+
+  // ── STEP 4: SCHEDULE ──
+  if(screen==="schedule") return (
+    <div style={wrap}>
+      <Header/><BackBtn to="comfort"/>
+      <div style={card}>
+        <p style={{margin:"0 0 20px",fontWeight:500,fontSize:15}}>Set your schedule</p>
+        <div style={{marginBottom:16}}>
+          <label style={{fontSize:12,fontWeight:500,color:"#666",display:"block",marginBottom:6}}>
+            When will you start {revType==="rev1"?"Revision 1":revType==="rev2"?"Revision 2":"Revision 3"}?
+            <span style={{fontWeight:400,color:"#aaa",marginLeft:6}}>{revType==="rev1"?"(June–July 2026)":"(pick your dates)"}</span>
+          </label>
+          <input type="date" value={startDate} onChange={e=>setStartDate(e.target.value)}
+            style={{padding:"9px 12px",borderRadius:8,border:"0.5px solid #d1d5db",fontSize:13,width:"100%"}}
+            min={revType==="rev1"?"2026-06-01":"2026-07-01"} max={revType==="rev1"?"2026-07-31":"2026-08-15"}/>
+        </div>
+        <div style={{marginBottom:20}}>
+          <label style={{fontSize:12,fontWeight:500,color:"#666",display:"block",marginBottom:6}}>
+            At what time will you start studying law?
+            <span style={{fontWeight:400,color:"#aaa",display:"block",marginTop:2}}>(It is advisable to prefer theory subjects in the morning and practical in the evening)</span>
+          </label>
+          <select value={startTime} onChange={e=>setStartTime(e.target.value)}
+            style={{padding:"9px 12px",borderRadius:8,border:"0.5px solid #d1d5db",fontSize:13,width:"100%"}}>
+            {TIME_OPTS.map(t=><option key={t} value={t}>{t}</option>)}
+          </select>
+        </div>
+        <PrimaryBtn onClick={()=>setScreen("planner")} disabled={!startDate}>Generate my planner →</PrimaryBtn>
+      </div>
+    </div>
+  );
+
+  // ── PLANNER ──
+  if(screen==="planner"){
+    const meta=(REV_META[group||"A"]).find(r=>r.id===revType)||{};
+    const dailyHrs=revType==="rev1"?6:12;
+    const startLabel=isFixedRev?"18 Aug 2026":(startDate?new Date(startDate).toLocaleDateString("en-IN",{day:"numeric",month:"short"}):"—");
+    return (
+      <div style={wrap}>
+        <Header/><BackBtn to={isFixedRev?"comfort":"schedule"}/>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:8,marginBottom:16}}>
+          <div>
+            <p style={{margin:"0 0 2px",fontWeight:500,fontSize:18,color:meta.color||BRAND}}>{meta.label} planner</p>
+            <p style={{margin:0,fontSize:12,color:"#666"}}>
+              <strong>{schedule.totalDays} days</strong> · <strong>{schedule.totalHrs} hrs</strong> · {dailyHrs} hrs/day · starts <strong>{startLabel}</strong>
+              {isFixedRev&&<span style={{marginLeft:8,color:"#B45309",fontWeight:500}}>· Stops 12 PM on 21 Aug (Mock Test 2 PM)</span>}
+            </p>
+          </div>
+          <button onClick={()=>window.print()}
+            style={{display:"flex",alignItems:"center",gap:6,padding:"8px 16px",borderRadius:8,border:`1.5px solid ${meta.color||BRAND}`,background:meta.bg||"#EDE9FF",color:meta.color||BRAND,cursor:"pointer",fontSize:13,fontWeight:500}}>
+            <i className="ti ti-file-download" style={{fontSize:15}}></i> Save as PDF
+          </button>
+        </div>
+        <div style={{padding:"10px 14px",background:"#FFFBEB",borderRadius:8,border:"0.5px solid #FDE68A",marginBottom:12,display:"flex",gap:8}}>
+          <i className="ti ti-pencil" style={{fontSize:15,color:"#92400E",marginTop:1,flexShrink:0}}></i>
+          <p style={{margin:0,fontSize:12,color:"#92400E",lineHeight:1.6}}>
+            <strong>Daily writing practice:</strong> Pick 1 question from the day's chapters and write a complete answer — every day. Also <strong>record exact time</strong> spent on each chapter.
+            {isFixedRev&&<span> · <strong>Mock Test on 21 Aug at 2 PM</strong> — stop by 12 PM.</span>}
+          </p>
+        </div>
+        {revType==="rev1"&&(
+          <div style={{padding:"10px 14px",background:"#F0FDF4",borderRadius:8,border:"0.5px solid #86EFAC",marginBottom:12,display:"flex",gap:8}}>
+            <i className="ti ti-coffee" style={{fontSize:15,color:"#166534",marginTop:1,flexShrink:0}}></i>
+            <p style={{margin:0,fontSize:12,color:"#166534",lineHeight:1.6}}>
+              <strong>Short breaks:</strong> Take a 5–10 minute break after every 1.5 hours of study. Breaks are not shown in the table to keep it clean — but they are essential. Law is a theory subject; your mind needs rest to retain.
+            </p>
+          </div>
+        )}
+        {(revType==="rev2"||revType==="rev3")&&(
+          <div style={{padding:"10px 14px",background:"#EFF6FF",borderRadius:8,border:"0.5px solid #93C5FD",marginBottom:12,display:"flex",gap:8}}>
+            <i className="ti ti-bookmark" style={{fontSize:15,color:"#1E40AF",marginTop:1,flexShrink:0}}></i>
+            <p style={{margin:0,fontSize:12,color:"#1E40AF",lineHeight:1.6}}><strong>QB strategy:</strong> Do only your <strong>self-marked A-category questions</strong> — ones you flagged during Revision 1. Do not redo the entire QB.</p>
+          </div>
+        )}
+        <div style={{background:"#fff",border:"0.5px solid #e5e7eb",borderRadius:12,overflow:"hidden",marginBottom:16}}>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:isMobile?12:13}}>
+            <thead>
+              <tr style={{background:meta.bg||"#EDE9FF"}}>
+                {(isMobile?["Day","Time","Chapter","Hrs"]:["Day","Date","Time (from → to)","Chapter","Hours"]).map(h=>(
+                  <th key={h} style={{padding:isMobile?"8px 10px":"11px 14px",textAlign:"left",fontWeight:500,fontSize:12,color:meta.color||BRAND,borderBottom:`1.5px solid ${PRI.AAA.border}`}}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {schedule.rows.map((row,i)=>{
+                const sl=row.slot;
+                const isNewDay=i===0||schedule.rows[i-1].day!==row.day;
+                const rowBg=row.day%2===0?"#F8F7FF":"#fff";
+                return (
+                  <tr key={i} style={{borderBottom:"0.5px solid #e5e7eb",background:rowBg}}>
+                    <td style={{padding:isMobile?"8px 10px":"11px 14px",fontWeight:500,color:meta.color||BRAND,fontSize:12,whiteSpace:"nowrap",borderLeft:isNewDay?`3px solid ${meta.color||BRAND}`:"3px solid transparent"}}>{isNewDay?`Day ${row.day}`:""}</td>
+                    {!isMobile&&<td style={{padding:"11px 14px",fontSize:12,color:"#666",whiteSpace:"nowrap"}}>{isNewDay?row.dateLabel:""}</td>}
+                    <td style={{padding:isMobile?"8px 10px":"11px 14px",fontSize:12,color:"#666",whiteSpace:"nowrap"}}>{fmtTime(row.from)} → {fmtTime(row.to)}</td>
+                    <td style={{padding:isMobile?"8px 10px":"11px 14px",fontWeight:500}}>
+                      {sl.name}
+                      {sl.part&&<span style={{fontSize:11,marginLeft:6,padding:"1px 6px",borderRadius:4,background:"#f3f4f6",color:"#666"}}>Part {sl.part}</span>}
+                      {!isMobile&&<Badge p={sl.priority}/>}
+                    </td>
+                    <td style={{padding:isMobile?"8px 10px":"11px 14px",fontWeight:600,color:meta.color||BRAND,whiteSpace:"nowrap"}}>{sl.hrs}h</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div style={{background:"#fff",border:"0.5px solid #e5e7eb",borderRadius:12,padding:"1rem 1.25rem",marginBottom:12}}>
+          <p style={{margin:"0 0 10px",fontWeight:500,fontSize:13,color:meta.color||BRAND}}>Priority legend</p>
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            {[["AAA","Must cover completely — exam will ask from here"],["AA","High priority — very important for the exam"],["A","Moderate priority — cover but keep it concise"]].map(([p,d])=>(
+              <div key={p} style={{display:"flex",alignItems:"center",gap:10}}>
+                <Badge p={p}/><span style={{fontSize:12,color:"#666"}}>{d}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div style={{textAlign:"center",marginTop:8,marginBottom:8}}>
+          <button onClick={()=>window.print()} style={{display:"inline-flex",alignItems:"center",gap:8,padding:"11px 32px",borderRadius:8,border:"none",background:meta.color||BRAND,color:"#fff",cursor:"pointer",fontSize:14,fontWeight:500}}>
+            <i className="ti ti-file-download" style={{fontSize:16}}></i> Save planner as PDF
+          </button>
+          <p style={{fontSize:11,color:"#aaa",marginTop:8}}>Your CA Buddy · CA Shubham Singhal · CA Inter Law · Sep 2026</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── EXAM DAY ──
+  if(screen==="exam") return (
+    <div style={wrap}>
+      <Header/><BackBtn to="landing"/>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8,marginBottom:12}}>
+        <div>
+          <p style={{margin:"0 0 2px",fontWeight:500,fontSize:18,color:"#B45309"}}>Exam day revision</p>
+          <p style={{margin:0,fontSize:12,color:"#666"}}>1 Sep 7 PM → 3 Sep 11 AM · Fixed 22 hours · Max <strong>50 questions</strong> from QB</p>
+        </div>
+        <button onClick={()=>window.print()} style={{display:"flex",alignItems:"center",gap:6,padding:"8px 16px",borderRadius:8,border:"1.5px solid #B45309",background:"#FFFBEB",color:"#B45309",cursor:"pointer",fontSize:13,fontWeight:500}}>
+          <i className="ti ti-file-download" style={{fontSize:15}}></i> Save as PDF
+        </button>
+      </div>
+      <div style={{padding:"10px 14px",background:"#FEF9C3",borderRadius:8,border:"0.5px solid #FDE047",marginBottom:16,display:"flex",gap:8}}>
+        <i className="ti ti-alert-triangle" style={{fontSize:15,color:"#854D0E",marginTop:1,flexShrink:0}}></i>
+        <p style={{margin:0,fontSize:12,color:"#854D0E",lineHeight:1.6}}>Accounts exam ends 5 PM on 1 Sep. <strong>Rest before starting law revision.</strong> Fresh mind beats last-minute cramming.</p>
+      </div>
+      <div style={{background:"#fff",border:"0.5px solid #e5e7eb",borderRadius:12,overflow:"hidden",marginBottom:16}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:isMobile?12:13}}>
+          <thead>
+            <tr style={{background:"#FFFBEB"}}>
+              {["Date","Time","Task","Priority"].map(h=>(
+                <th key={h} style={{padding:isMobile?"8px 10px":"10px 14px",textAlign:"left",fontWeight:500,fontSize:12,color:"#B45309",borderBottom:"1.5px solid #FDE68A"}}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {EXAM_ROWS.map((r,i)=>{
+              const bg=r.type==="sleep"?"#FEF9C3":r.type==="break"?"#fafafa":i%2===0?"#fff":"#fafafa";
+              return (
+                <tr key={i} style={{borderBottom:"0.5px solid #e5e7eb",background:bg}}>
+                  <td style={{padding:isMobile?"8px 10px":"9px 14px",fontSize:12,fontWeight:500,color:"#B45309",whiteSpace:"nowrap"}}>{r.day}</td>
+                  <td style={{padding:isMobile?"8px 10px":"9px 14px",fontSize:12,color:"#666",whiteSpace:"nowrap"}}>{r.time}</td>
+                  <td style={{padding:isMobile?"8px 10px":"9px 14px",color:r.type==="sleep"?"#854D0E":r.type==="break"?"#aaa":"#111",fontWeight:r.type==="sleep"?500:400,fontStyle:r.type==="break"?"italic":"normal"}}>{r.task}</td>
+                  <td style={{padding:isMobile?"8px 10px":"9px 14px"}}>{r.p?<Badge p={r.p}/>:null}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div style={{textAlign:"center",marginTop:8}}>
+        <button onClick={()=>window.print()} style={{display:"inline-flex",alignItems:"center",gap:8,padding:"11px 32px",borderRadius:8,border:"none",background:"#B45309",color:"#fff",cursor:"pointer",fontSize:14,fontWeight:500}}>
+          <i className="ti ti-file-download" style={{fontSize:16}}></i> Save planner as PDF
+        </button>
+        <p style={{fontSize:11,color:"#aaa",marginTop:8}}>Your CA Buddy · CA Shubham Singhal · CA Inter Law · Sep 2026</p>
+      </div>
+    </div>
+  );
+
+  return null;
+}
+
+ReactDOM.render(<App/>, document.getElementById('root'));
+</script>
+</body>
+</html>
